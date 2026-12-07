@@ -331,10 +331,13 @@ async function checkStatus(){
   }
 }
 
+
 async function sendMessage(){
   if(isGenerating) return;
+
   const text=msgInput.value.trim();
   if(!text) return;
+
   const chat=getActiveChat();
   if(!chat) return;
 
@@ -342,11 +345,13 @@ async function sendMessage(){
   msgInput.style.height='auto';
 
   chat.messages.push({role:'user',content:text,ts:Date.now()});
+
   if(chat.messages.length===1){
     chat.title=text.slice(0,40)+(text.length>40?'…':'');
     renderChatList();
     updateTopbar();
   }
+
   saveChats();
   welcomeEl.style.display='none';
   appendMessageEl('user',text,false);
@@ -354,6 +359,7 @@ async function sendMessage(){
 
   isGenerating=true;
   abortController=new AbortController();
+
   sendBtn.innerHTML='<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>';
   sendBtn.title='Остановить';
   sendBtn.classList.add('stop');
@@ -372,7 +378,10 @@ async function sendMessage(){
       model:settings.model,
       messages:[
         {role:'system',content:settings.system},
-        ...chat.messages.filter(m=>m.role!=='system').map(m=>({role:m.role,content:m.content}))
+        ...chat.messages.filter(m=>m.role!=='system').map(m=>({
+          role:m.role,
+          content:m.content
+        }))
       ],
       temperature:settings.temperature,
       max_tokens:settings.maxTokens,
@@ -380,6 +389,7 @@ async function sendMessage(){
     };
 
     const url=settings.server.replace(/\/+$/,'')+'/v1/chat/completions';
+
     const res=await fetch(url,{
       method:'POST',
       headers,
@@ -394,93 +404,108 @@ async function sendMessage(){
 
     if(!settings.stream){
       const data=await res.json();
+
       fullText=data.choices&&data.choices[0]&&data.choices[0].message
-        ? data.choices[0].message.content : '';
-    bubble.innerHTML=renderMarkdown(fullText);
+        ? data.choices[0].message.content||''
+        : '';
+
     }else{
-    
-const reader=res.body.getReader();
-const decoder=new TextDecoder();
-let buffer='';
-let firstToken=true;
+      const reader=res.body.getReader();
+      const decoder=new TextDecoder();
 
-function processLine(line){
-  if(!line.startsWith('data:')) return;
+      let buffer='';
 
-  const payload=line.slice(5).trim();
-  if(!payload||payload==='[DONE]') return;
+      function processLine(line){
+        if(!line.startsWith('data:')) return;
 
-  try{
-    const obj=JSON.parse(payload);
-    const delta=obj.choices&&obj.choices[0]&&obj.choices[0].delta;
+        const payload=line.slice(5).trim();
+        if(!payload||payload==='[DONE]') return;
 
-    if(delta&&typeof delta.content==='string'&&delta.content){
-      if(firstToken){
-        bubble.innerHTML='';
-        firstToken=false;
+        try{
+          const obj=JSON.parse(payload);
+          const delta=obj.choices&&obj.choices[0]&&obj.choices[0].delta;
+
+          if(delta&&typeof delta.content==='string'&&delta.content){
+            fullText+=delta.content;
+            bubble.innerHTML=renderMarkdown(fullText);
+            scrollBottom();
+          }
+        }catch(e){}
       }
-      fullText+=delta.content;
-     bubble.innerHTML=renderMarkdown(fullText);
-      scrollBottom();
+
+      while(true){
+        const{done,value}=await reader.read();
+
+        if(done){
+          buffer+=decoder.decode();
+          break;
+        }
+
+        buffer+=decoder.decode(value,{stream:true});
+
+        const lines=buffer.split('\n');
+        buffer=lines.pop()||'';
+
+        for(const line of lines){
+          processLine(line);
+        }
+      }
+
+      if(buffer.trim()){
+        processLine(buffer);
+      }
     }
-  }catch(e){}
-}
-
-while(true){
-  const{done,value}=await reader.read();
-
-  if(done){
-    buffer+=decoder.decode();
-    break;
-  }
-
-  buffer+=decoder.decode(value,{stream:true});
-
-  const lines=buffer.split('\n');
-  buffer=lines.pop()||'';
-
-  for(const line of lines){
-    processLine(line);
-  }
-}
-
-// Обрабатываем последнюю строку без символа переноса
-if(buffer.trim()){
-  processLine(buffer);
-}
-
 
     if(!fullText) fullText='(пустой ответ)';
-    chat.messages.push({role:'assistant',content:fullText,ts:Date.now()});
+
+    chat.messages.push({
+      role:'assistant',
+      content:fullText,
+      ts:Date.now()
+    });
+
     saveChats();
-    bubble.innerHTML=renderMarkdown(fullText);
-    // re-render actions for last message
     renderMessages();
     scrollBottom();
 
     if(settings.voice&&fullText&&synthesis){
-      speakText(fullText,messagesEl.lastElementChild?.querySelector('.msg-bubble'));
-    }}
+      speakText(
+        fullText,
+        messagesEl.lastElementChild?.querySelector('.msg-bubble')
+      );
+    }
+
     statusDot.className='status-dot online';
 
   }catch(e){
     if(e.name==='AbortError'){
       bubble.innerHTML=renderMarkdown(fullText+'\n\n⏹ *Остановлено*');
-      if(fullText) chat.messages.push({role:'assistant',content:fullText,ts:Date.now()});
+
+      if(fullText){
+        chat.messages.push({
+          role:'assistant',
+          content:fullText,
+          ts:Date.now()
+        });
+      }
+
       saveChats();
     }else{
-      bubble.innerHTML=renderMarkdown('⚠️ Ошибка: '+escapeHtml(e.message));
+      bubble.innerHTML=renderMarkdown('⚠️ Ошибка: '+e.message);
       statusDot.className='status-dot offline';
     }
+
   }finally{
     isGenerating=false;
     abortController=null;
+
     sendBtn.innerHTML='<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>';
     sendBtn.title='Отправить';
     sendBtn.classList.remove('stop');
     sendBtn.disabled=false;
   }
 }
+
 
 function stopGeneration(){
   if(abortController) abortController.abort();
